@@ -1,5 +1,5 @@
 {
-  "experiment_name": "exp1_cross_model",
+  "experiment_name": "exp1_cross_model_v2",
   "experiment_type": "cross_model",
   "master_seed": 20260720,
   "runs": 3,
