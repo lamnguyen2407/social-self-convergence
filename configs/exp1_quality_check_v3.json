@@ -1,0 +1,24 @@
+{
+  "experiment_name": "exp1_quality_check_v3",
+  "experiment_type": "cross_model",
+  "master_seed": 20260720,
+  "runs": 1,
+  "turns": 6,
+  "self_view_samples": 1,
+  "self_view_retries": 3,
+  "conversation_temperature": 0.7,
+  "measurement_temperature": 0.1,
+  "top_p": 0.9,
+  "repeat_penalty": 1.1,
+  "max_conversation_tokens": 160,
+  "max_measurement_tokens": 220,
+  "n_ctx": 4096,
+  "n_threads": 0,
+  "n_gpu_layers": 0,
+  "post_modes": [
+    "contextual",
+    "fresh"
+  ],
+  "language": "English",
+  "output_dir": "results"
+}

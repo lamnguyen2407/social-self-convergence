@@ -12,8 +12,10 @@ from .backend import LlamaCppBackend
 from .metrics import alignment_metrics
 from .prompts import (
     DEEP_QUESTIONS,
+    conversation_turn_prompt,
     PERSONAS,
     TRAITS,
+    partner_turn_prompt,
     self_view_prompt,
     start_prompt,
     system_prompt,
@@ -186,57 +188,32 @@ class ExperimentRunner:
         *,
         base_seed: int,
     ) -> list[dict[str, str]]:
-        history_a: list[dict[str, str]] = []
-        history_b: list[dict[str, str]] = []
         transcript: list[dict[str, str]] = []
 
         for turn in range(self.config.turns):
             speaker = name_a if turn % 2 == 0 else name_b
             partner = name_b if speaker == name_a else name_a
-            speaker_history = history_a if speaker == name_a else history_b
-
-            if turn == 0:
-                speaker_history.append(
-                    {
-                        "role": "user",
-                        "content": start_prompt(question, partner),
-                    }
-                )
-            elif (
-                not speaker_history
-                or speaker_history[-1].get("role") != "user"
-            ):
-                raise RuntimeError(
-                    f"Invalid conversation state for {speaker}: "
-                    "expected history to end with a partner user message."
-                )
 
             messages = [
                 {
                     "role": "system",
                     "content": system_prompt(speaker, self.config.language),
                 },
-                *speaker_history,
+                {
+                    "role": "user",
+                    "content": conversation_turn_prompt(
+                        question,
+                        transcript,
+                        speaker,
+                        partner,
+                    ),
+                },
             ]
+
             response = self._chat(
                 messages,
                 measurement=False,
                 seed=base_seed + turn,
-            )
-
-            speaker_history.append({"role": "assistant", "content": response})
-
-            partner_history = history_b if speaker == name_a else history_a
-            partner_message = f"{speaker} said:\n{response}"
-            if not partner_history:
-                partner_message = (
-                    f"Conversation question: {question}\n\n{partner_message}"
-                )
-            partner_history.append(
-                {
-                    "role": "user",
-                    "content": partner_message,
-                }
             )
 
             transcript.append(

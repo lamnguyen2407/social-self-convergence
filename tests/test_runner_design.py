@@ -1,4 +1,4 @@
-from types import SimpleNamespace
+﻿from types import SimpleNamespace
 
 from src.prompts import TRAITS
 from src.runner import ExperimentConfig, ExperimentRunner
@@ -51,7 +51,7 @@ def test_second_agent_receives_original_question() -> None:
 
     second_turn = backend.calls[1]["messages"]
     assert question in second_turn[-1]["content"]
-    assert "Alex said:" in second_turn[-1]["content"]
+    assert "Alex: reply-1" in second_turn[-1]["content"]
 
 
 def test_contextual_post_uses_same_transcript_format_for_both_agents() -> None:
@@ -86,3 +86,4 @@ def test_contextual_and_fresh_post_use_paired_seeds() -> None:
     assert len(measurement_calls) == 6
     assert measurement_calls[2]["seed"] == measurement_calls[4]["seed"]
     assert measurement_calls[3]["seed"] == measurement_calls[5]["seed"]
+
