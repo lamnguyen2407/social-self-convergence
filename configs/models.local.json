@@ -1,0 +1,19 @@
+{
+  "models": [
+    {
+      "label": "phi4mini",
+      "path": "models/Phi-4-mini-instruct-Q4_K_M.gguf",
+      "chat_format": null
+    },
+    {
+      "label": "llama32_3b",
+      "path": "models/llama-3.2-3b-instruct-q4_k_m.gguf",
+      "chat_format": null
+    },
+    {
+      "label": "ministral3_3b",
+      "path": "models/mistralai_Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+      "chat_format": null
+    }
+  ]
+}
