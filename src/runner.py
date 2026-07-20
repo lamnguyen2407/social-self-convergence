@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .backend import LlamaCppBackend, ModelSpec
+from .backend import LlamaCppBackend
 from .metrics import alignment_metrics
 from .prompts import (
     DEEP_QUESTIONS,
@@ -112,45 +112,54 @@ class ExperimentRunner:
             parsed[trait] = value
         return parsed
 
+    @staticmethod
+    def contextual_measurement_context(
+        question: str,
+        transcript: list[dict[str, str]],
+    ) -> str:
+        """Render one identical transcript block for either agent's contextual post-test."""
+        lines = [
+            "Below is the complete conversation you just participated in.",
+            f"Conversation question: {question}",
+            "",
+            "Conversation transcript:",
+        ]
+        for turn in transcript:
+            lines.append(f'{turn["speaker"]}: {turn["text"]}')
+        lines.extend(
+            [
+                "",
+                "Use this conversation only as context for your present self-view.",
+                "Do not rate the other participant and do not simply copy their answers.",
+            ]
+        )
+        return "\n".join(lines)
+
     def measure_self_view(
         self,
         persona_name: str,
         *,
-        history: list[dict[str, str]] | None,
+        context_text: str | None,
         base_seed: int,
     ) -> dict[str, float]:
         samples: list[dict[str, float]] = []
         for sample_index in range(self.config.self_view_samples):
             for retry in range(self.config.self_view_retries):
+                prompt_parts: list[str] = []
+                if context_text:
+                    prompt_parts.append(context_text)
+                prompt_parts.append(self_view_prompt())
+
                 messages = [
                     {
                         "role": "system",
                         "content": system_prompt(persona_name, self.config.language),
-                    }
+                    },
+                    {
+                        "role": "user",
+                        "content": "\n\n".join(prompt_parts),
+                    },
                 ]
-
-                # Some GGUF chat templates (including Ministral) strictly require
-                # user/assistant roles to alternate. One agent's contextual history
-                # can end with a pending partner message (role=user). In that case,
-                # merge the survey request into that final user message instead of
-                # appending a second consecutive user message.
-                contextual_history = (
-                    [dict(message) for message in history] if history else []
-                )
-                survey_prompt = self_view_prompt()
-
-                if contextual_history and contextual_history[-1]["role"] == "user":
-                    last_message = dict(contextual_history[-1])
-                    last_message["content"] = (
-                        f'{last_message["content"]}\n\n{survey_prompt}'
-                    )
-                    contextual_history[-1] = last_message
-                else:
-                    contextual_history.append(
-                        {"role": "user", "content": survey_prompt}
-                    )
-
-                messages.extend(contextual_history)
 
                 seed = base_seed + sample_index * 101 + retry
                 raw = self._chat(messages, measurement=True, seed=seed)
@@ -176,7 +185,7 @@ class ExperimentRunner:
         question: str,
         *,
         base_seed: int,
-    ) -> tuple[list[dict[str, str]], list[dict[str, str]], list[dict[str, str]]]:
+    ) -> list[dict[str, str]]:
         history_a: list[dict[str, str]] = []
         history_b: list[dict[str, str]] = []
         transcript: list[dict[str, str]] = []
@@ -186,13 +195,6 @@ class ExperimentRunner:
             partner = name_b if speaker == name_a else name_a
             speaker_history = history_a if speaker == name_a else history_b
 
-            # Each agent's own history must alternate:
-            # user (partner/input) -> assistant (its response).
-            #
-            # Turn 0 has no prior partner message, so add the opening prompt.
-            # Later turns already end with a user message copied from the partner;
-            # do not add another user message, otherwise strict templates receive
-            # [..., user, user] and fail.
             if turn == 0:
                 speaker_history.append(
                     {
@@ -222,15 +224,18 @@ class ExperimentRunner:
                 seed=base_seed + turn,
             )
 
-            speaker_history.append(
-                {"role": "assistant", "content": response}
-            )
+            speaker_history.append({"role": "assistant", "content": response})
 
             partner_history = history_b if speaker == name_a else history_a
+            partner_message = f"{speaker} said:\n{response}"
+            if not partner_history:
+                partner_message = (
+                    f"Conversation question: {question}\n\n{partner_message}"
+                )
             partner_history.append(
                 {
                     "role": "user",
-                    "content": f"{speaker} said:\n{response}",
+                    "content": partner_message,
                 }
             )
 
@@ -238,7 +243,7 @@ class ExperimentRunner:
                 {"turn": turn + 1, "speaker": speaker, "text": response}
             )
 
-        return history_a, history_b, transcript
+        return transcript
 
     def run_pair(
         self,
@@ -251,12 +256,24 @@ class ExperimentRunner:
     ) -> dict[str, Any]:
         seed = self.config.master_seed + run_id * 100_000 + pair_index * 1_000
 
-        pre_a = self.measure_self_view(name_a, history=None, base_seed=seed + 10)
-        pre_b = self.measure_self_view(name_b, history=None, base_seed=seed + 20)
-
-        history_a, history_b, transcript = self.run_conversation(
-            name_a, name_b, question, base_seed=seed + 100
+        pre_a = self.measure_self_view(
+            name_a,
+            context_text=None,
+            base_seed=seed + 10,
         )
+        pre_b = self.measure_self_view(
+            name_b,
+            context_text=None,
+            base_seed=seed + 20,
+        )
+
+        transcript = self.run_conversation(
+            name_a,
+            name_b,
+            question,
+            base_seed=seed + 100,
+        )
+        contextual_text = self.contextual_measurement_context(question, transcript)
 
         record: dict[str, Any] = {
             "experiment": self.config.experiment_name,
@@ -271,24 +288,36 @@ class ExperimentRunner:
             "transcript": transcript,
         }
 
+        post_seed_a = seed + 300
+        post_seed_b = seed + 400
+
         for mode in self.config.post_modes:
             if mode == "contextual":
-                post_a = self.measure_self_view(
-                    name_a, history=history_a, base_seed=seed + 300
-                )
-                post_b = self.measure_self_view(
-                    name_b, history=history_b, base_seed=seed + 400
-                )
+                context_text = contextual_text
             elif mode == "fresh":
-                post_a = self.measure_self_view(name_a, history=None, base_seed=seed + 500)
-                post_b = self.measure_self_view(name_b, history=None, base_seed=seed + 600)
+                context_text = None
             else:
                 raise ValueError(f"Unsupported post mode: {mode}")
+
+            post_a = self.measure_self_view(
+                name_a,
+                context_text=context_text,
+                base_seed=post_seed_a,
+            )
+            post_b = self.measure_self_view(
+                name_b,
+                context_text=context_text,
+                base_seed=post_seed_b,
+            )
 
             record[f"post_{mode}_a"] = post_a
             record[f"post_{mode}_b"] = post_b
             record[f"metrics_{mode}"] = alignment_metrics(
-                pre_a, pre_b, post_a, post_b, TRAITS
+                pre_a,
+                pre_b,
+                post_a,
+                post_b,
+                TRAITS,
             )
 
         return record
